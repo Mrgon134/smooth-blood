@@ -1,66 +1,58 @@
-# Smooth — Blood edition
+# Smooth v2 — Blood edition
 
-Konsep Smooth (bar, home panel, Start, window switcher buat Windows, aslinya
-Rust ~3 MB) dibikin ulang pakai **Blood lang**, targetnya lebih enteng dan
-tampilan lebih bagus. Ini prototipe web demo + core Blood beneran, bukan
-pengganti shell Windows (itu butuh layer Win32 FFI, langkah berikutnya).
+Konsep Smooth (floating bar, home panel, Start, Command Palette `⌘K`, Theme Studio, virtual workspaces, dan window switcher — aslinya Rust ~3 MB) dibikin ulang pakai **Blood lang** (0.0.23). Ini prototipe web demo satu-file + core Blood WASM beneran, bukan pengganti shell Windows penuh (itu butuh layer Win32 FFI di tahap berikutnya).
 
 ## Yang beneran Blood, bukan JS pura-pura
 
-`blood/main.blood` — semua logika shell, integer milli-math, nol alokasi di
-export, 7 test lolos (`blood test`, `blood check`, `blood lint` bersih):
+`blood/main.blood` — semua logika shell pakai **integer milli-math** (`1000 = 1.0`), nol alokasi di semua export, **13 simbol WASM**, **11 unit test lolos** (`blood test`, `blood check`, `blood lint` bersih):
 
-- `smooth_ease` / `smooth_ease_back` — animasi panel & jendela (overshoot)
-- `smooth_switcher_step` — Alt+Tab, wrap, skip window minimized
+### Motion & Physics
+- `smooth_ease` / `smooth_ease_back` — kurva animasi panel & jendela (cubic + overshoot)
+- `smooth_spring_step` *(baru di v2)* — semi-implicit Euler spring physics dalam integer milli-units (return `pos | vel << 32` di `u64`, nol float, nol alokasi)
+
+### Windowing & Workspaces
+- `smooth_switcher_step` — Alt+Tab wrap-around, skip window minimized
 - `smooth_mru_touch` / `smooth_mru_get` — urutan MRU dipacking 4 bit/slot
-- `smooth_search_score` — fuzzy search Start ("smo" → Smooth)
-- `smooth_snap_zone` — drag ke tepi/kiri/kanan/atas/sudut
-- `smooth_tile` — tiling 1/2/3/grid, rect dipacking ke u64
-- `smooth_pill_width` — lebar floating bar
+- `smooth_snap_zone` — deteksi zona snap tepi & sudut (kiri/kanan/atas/4 sudut)
+- `smooth_tile` — tiling 1/2/3/grid, rect dipacking ke `u64`
+- `smooth_pill_width` — lebar adaptif floating bar
+- `smooth_workspace_offset` *(baru di v2)* — offset piksel horizontal ter-easing untuk transisi virtual workspace 1–3
 
-Core yang sama di-compile dua arah:
+### Search & Theme Engine
+- `smooth_search_score` — fuzzy subsequence scoring buat Start & Command Palette (`"smo"` → Smooth, `"term"` → Terminal)
+- `smooth_palette_token` *(baru di v2)* — 5 palet warna terkurasi (`Violet Dusk`, `Crimson Blood`, `Cyber Cyan`, `Emerald Pulse`, `Amber Sunset`) dikembalikan sebagai `0x00RRGGBB`
+- `smooth_color_mix` *(baru di v2)* — interpolasi warna RGB integer (`0..1000`) untuk transisi tema & gelombang wallpaper yang mulus
 
-| Build | Ukuran |
+Core yang sama di-compile dua arah (Blood 0.0.23, `--opt z`):
+
+| Build | Ukuran Terverifikasi |
 |---|---|
-| WASM cdylib (`web/smooth.wasm`) | 4.724 B (gzip 2.370 B) |
-| Native Linux (`smooth-native`, --opt z) | 90.816 B |
-| Web demo satu file (`web/index.html`, WASM embedded) | 34.699 B (gzip 13.110 B) |
+| WASM cdylib (`web/smooth.wasm`) | **5.617 B** (5.5 KB · gzip **2.917 B**) |
+| Native Linux (`smooth-native`, `--opt z`) | **85.056 B** (83.1 KB) |
+| Web demo satu file (`web/index.html`, WASM embedded) | **49.883 B** (48.7 KB · gzip **17.408 B**) |
 | Smooth asli (klaim post X) | ~3 MB |
 
-## Demo web
+## Demo web (v2)
 
-Buka `web/index.html` (atau serve folder `web/`). Isinya:
+Buka `web/index.html` langsung di browser (100% offline, WASM sudah di-embed):
 
-- **Bar** melayang glass: logo 4-tile (Start), dock app + indikator jalan,
-  tombol tile, tombol switcher, workspace 1–3, jam → home panel
-- **Start**: search fuzzy Blood, pinned grid, terakhir dibuka (MRU Blood)
-- **Home panel**: jam/tanggal asli, widget Jakarta (demo), performa
-  (FPS asli, ukuran core), now playing
-- **Window switcher**: Alt+Tab / Shift+Alt+Tab, lepas Alt buat fokus,
-  urutan MRU dari Blood
-- **Jendela**: drag, snap preview ke tepi (Blood), minimize/maximize/close,
-  tile semua (Blood), workspace terpisah, animasi ease-back Blood
-- Wallpaper waves ungu animasi (canvas setengah resolusi, cap 30fps)
-
-Catatan jujur: FPS di screenshot headless VM ini rendah (software rendering,
-backdrop-blur berat) — bukan ukuran HP/desktop asli. Ukuran payload di atas
-yang terverifikasi; kelancaran di iPhone bowo belum dites.
+- **Command Palette (`⌘K` / `Ctrl+K`)**: launcher & action runner ala Raycast dengan navigasi keyboard (`↑/↓/Enter/Esc`) dan animasi spring Blood
+- **Theme Studio (`Alt+T`)**: 5 palet warna live dari `smooth_palette_token` + morphing halus via `smooth_color_mix`
+- **Spring-Damped Window Physics**: buka jendela, snap ke tepi, dan auto-tile pakai `smooth_spring_step`
+- **Virtual Workspaces (1–3)**: slide antar desktop pakai `smooth_workspace_offset`
+- **Start Menu, Window Switcher (`Alt+Tab`), & Home Panel**: jam/tanggal live, telemetri Blood WASM, dan mini player
 
 ## Build ulang
 
 ```sh
-./build.sh          # blood test/check/lint + WASM + assemble index.html
+./build.sh          # blood test/check/lint + WASM + native + assemble web/index.html
 node shot.mjs       # screenshot verifikasi (Playwright lokal)
 ```
 
-Blood 0.0.22 dari `~/workspace/tools/blood-home` (override via `BLOOD_HOME`).
-Template shell ada di `web/index.template.txt`; `build.py` embed WASM
-base64 jadi satu file `web/index.html` yang bisa dibuka offline.
+`build.sh` otomatis mencari binary `blood` di `PATH`, `~/.blood/toolchains/v0.0.23/blood`, atau `$BLOOD_HOME/bin/blood` (override via `BLOOD_BIN`).
 
 ## Berikutnya kalau mau jadi app Windows beneran
 
-1. Layer Win32 via Blood FFI (`extern service`): `EnumWindows`,
-   `SetForegroundWindow`, hook keyboard Alt+Tab, tray, DWM blur.
+1. Layer Win32 via Blood FFI (`extern service`): `EnumWindows`, `SetForegroundWindow`, hook keyboard Alt+Tab, tray, DWM blur.
 2. UI native pakai `pkg/ui` Blood (bukan DOM), core yang sama persis.
-3. Cross-compile target Windows (Blood Windows masih eksperimental di 0.x,
-   butuh Clang + MSVC Build Tools) — belum dicoba di VM Linux ini.
+3. Cross-compile target Windows (butuh Clang + MSVC Build Tools).

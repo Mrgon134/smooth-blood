@@ -1,6 +1,20 @@
 Package {
     name: "smooth"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "smooth.main"
-    ffi: Ffi { symbols: ["smooth_ease", "smooth_ease_back", "smooth_switcher_step", "smooth_mru_touch", "smooth_mru_get", "smooth_search_score", "smooth_snap_zone", "smooth_tile", "smooth_pill_width"] }
+    ffi: Ffi { symbols: [
+        "smooth_ease",
+        "smooth_ease_back",
+        "smooth_spring_step",
+        "smooth_switcher_step",
+        "smooth_mru_touch",
+        "smooth_mru_get",
+        "smooth_search_score",
+        "smooth_snap_zone",
+        "smooth_tile",
+        "smooth_pill_width",
+        "smooth_workspace_offset",
+        "smooth_palette_token",
+        "smooth_color_mix"
+    ] }
 }
