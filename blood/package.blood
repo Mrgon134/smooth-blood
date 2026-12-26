@@ -1,0 +1,6 @@
+Package {
+    name: "smooth"
+    version: "0.1.0"
+    entry: "smooth.main"
+    ffi: Ffi { symbols: ["smooth_ease", "smooth_ease_back", "smooth_switcher_step", "smooth_mru_touch", "smooth_mru_get", "smooth_search_score", "smooth_snap_zone", "smooth_tile", "smooth_pill_width"] }
+}

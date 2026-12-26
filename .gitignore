@@ -1,0 +1,6 @@
+blood/.blood/
+shots/
+smooth-native
+web/smooth.wasm
+*.muse-github-snapshot-sync.json
+*.muse-github-snapshot-sync.json.tmp-*

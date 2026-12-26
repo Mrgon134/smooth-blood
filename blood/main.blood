@@ -1,0 +1,240 @@
+namespace smooth
+
+// Smooth core, written in Blood. All math is integer "milli" (1000 = 1.0)
+// so the same code runs native, in tests, and as a tiny WASM cdylib that
+// the web shell calls every animation frame. No allocation in exports.
+
+// ---------- motion ----------
+
+pub fn clamp_milli(t: u32) -> u32 {
+    if t > 1000 { 1000 } else { t }
+}
+
+/// easeOutCubic: fast start, soft landing. t and result in milli.
+@export("smooth_ease")
+pub fn ease(t: u32) -> u32 {
+    let x = clamp_milli(t).to_u64()
+    let inv = 1000 - x
+    let cube = inv * inv * inv / 1000000
+    (1000 - cube).to_u32()
+}
+
+/// easeOutBack: slight overshoot past 1000, settles at 1000.
+/// c1 = 1.70158, c3 = c1 + 1. Result in milli, may exceed 1000 mid-flight.
+@export("smooth_ease_back")
+pub fn ease_back(t: u32) -> i32 {
+    let x = clamp_milli(t).to_i64() - 1000
+    // 1000 + c3*x^3 + c1*x^2, scaled by 1e9 to stay in i64
+    let term = 2702 * x * x * x / 1000000 + 1702 * x * x / 1000
+    (1000 + term / 1000).to_i32()
+}
+
+// ---------- window switcher (Alt+Tab) ----------
+
+/// Next selectable window index, wrapping, skipping minimized windows.
+/// minimized_mask bit i set = window i minimized. dir: +1 forward, -1 back.
+/// If every window is minimized (or count is 0/1) returns current.
+@export("smooth_switcher_step")
+pub fn switcher_step(current: u32, count: u32, dir: i32, minimized_mask: u32) -> u32 {
+    if count <= 1 { return 0 }
+    let step: u32 = if dir < 0 { count - 1 } else { 1 }
+    loop (i: u32 = 1) {
+        if i >= count {
+            break current % count
+        } else {
+            let cand = (current + step * i) % count
+            if minimized_mask & (1u32 << cand) == 0 {
+                break cand
+            } else {
+                continue(i + 1)
+            }
+        }
+    }
+}
+
+/// MRU order packed 4 bits per slot (up to 8 windows), slot 0 = most recent.
+/// Moves `id` to the front, shifting the rest right, dropping duplicates.
+@export("smooth_mru_touch")
+pub fn mru_touch(order: u32, id: u32, count: u32) -> u32 {
+    let n = if count > 8 { 8 } else { count }
+    let out = id & 15
+    loop (slot: u32 = 0, written: u32 = 1, acc: u32 = out) {
+        if slot >= n || written >= n {
+            break acc
+        } else {
+            let v = (order >> (slot * 4)) & 15
+            if v == id {
+                continue(slot + 1, written, acc)
+            } else {
+                continue(slot + 1, written + 1, acc | (v << (written * 4)))
+            }
+        }
+    }
+}
+
+@export("smooth_mru_get")
+pub fn mru_get(order: u32, slot: u32) -> u32 {
+    (order >> (slot * 4)) & 15
+}
+
+// ---------- start-menu search ----------
+
+fn lower(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+/// Fuzzy subsequence score of query in name. 0 = no match.
+/// Prefix and word-boundary hits score high, gaps cost a little,
+/// so "smo" finds "Smooth" and "term" ranks Terminal first.
+@export("smooth_search_score")
+pub fn search_score(query: [u8], name: [u8]) -> u32 {
+    if query.len() == 0 { return 1 }
+    if name.len() == 0 { return 0 }
+    loop (qi: u64 = 0, ni: u64 = 0, score: u32 = 0, streak: u32 = 0) {
+        if qi >= query.len() {
+            break score + 10
+        } else if ni >= name.len() {
+            break 0
+        } else if lower(query[qi]) == lower(name[ni]) {
+            let boundary = ni == 0 || name[ni - 1] == 32 || name[ni - 1] == 45
+            let bonus: u32 = if boundary { 30 } else { 10 }
+            continue(qi + 1, ni + 1, score + bonus + streak * 5, streak + 1)
+        } else {
+            continue(qi, ni + 1, score, 0)
+        }
+    }
+}
+
+// ---------- window snapping / tiling ----------
+
+/// Snap zone for a pointer at (x, y) in a w x h screen, edge margin m.
+/// 0 none, 1 left half, 2 right half, 3 maximize, 4 top-left, 5 top-right,
+/// 6 bottom-left, 7 bottom-right.
+@export("smooth_snap_zone")
+pub fn snap_zone(x: u32, y: u32, w: u32, h: u32, m: u32) -> u32 {
+    let left = x <= m
+    let right = x + m >= w
+    let top = y <= m
+    let bottom = y + m >= h
+    if top && left { 4 }
+    else if top && right { 5 }
+    else if bottom && left { 6 }
+    else if bottom && right { 7 }
+    else if top { 3 }
+    else if left { 1 }
+    else if right { 2 }
+    else { 0 }
+}
+
+/// Tile rect for window `index` of `count` in area w x h with gap g.
+/// Packed into u64: x | y<<16 | w<<32 | h<<48 (each field 16 bits).
+/// 1 = full, 2 = halves, 3 = main + stack, 4+ = grid.
+@export("smooth_tile")
+pub fn tile(index: u32, count: u32, w: u32, h: u32, g: u32) -> u64 {
+    if count == 0 { return 0 }
+    let (x, y, tw, th) = tile_rect(index, count, w, h, g)
+    x.to_u64() | (y.to_u64() << 16) | (tw.to_u64() << 32) | (th.to_u64() << 48)
+}
+
+fn tile_rect(index: u32, count: u32, w: u32, h: u32, g: u32) -> (u32, u32, u32, u32) {
+    if count == 1 {
+        (g, g, w - g * 2, h - g * 2)
+    } else if count == 2 {
+        let tw = (w - g * 3) / 2
+        (g + index * (tw + g), g, tw, h - g * 2)
+    } else if count == 3 && index == 0 {
+        let tw = (w - g * 3) * 3 / 5
+        (g, g, tw, h - g * 2)
+    } else if count == 3 {
+        let main_w = (w - g * 3) * 3 / 5
+        let tw = w - main_w - g * 3
+        let th = (h - g * 3) / 2
+        (g * 2 + main_w, g + (index - 1) * (th + g), tw, th)
+    } else {
+        let cols: u32 = if count <= 4 { 2 } else { 3 }
+        let rows = (count + cols - 1) / cols
+        let tw = (w - g * (cols + 1)) / cols
+        let th = (h - g * (rows + 1)) / rows
+        let col = index % cols
+        let row = index / cols
+        (g + col * (tw + g), g + row * (th + g), tw, th)
+    }
+}
+
+/// Floating bar width: start + tile + switcher + workspaces + clock
+/// (fixed chrome ~340px) + one 52px slot per app icon, capped to viewport.
+@export("smooth_pill_width")
+pub fn pill_width(apps: u32, viewport: u32) -> u32 {
+    let want = 340 + apps * 52
+    let cap = viewport * 92 / 100
+    if want > cap { cap } else { want }
+}
+
+// ---------- native demo entry ----------
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let order = mru_touch(0x210, 2, 3)
+    std.sys.Stdio.write_out("Smooth core (Blood)\n")?
+    std.sys.Stdio.write_out("ease(500)=${ease(500)} ease_back(700)=${ease_back(700)}\n")?
+    std.sys.Stdio.write_out("mru front=${mru_get(order, 0)} switcher=${switcher_step(0, 4, 1, 0b0010)}\n")?
+    let s = search_score(std.bytes.of_str("smo"), std.bytes.of_str("Smooth"))
+    std.sys.Stdio.write_out("search smo=$s\n")?
+}
+
+// ---------- tests ----------
+
+test "ease endpoints and midpoint" {
+    assert ease(0) == 0
+    assert ease(1000) == 1000
+    assert ease(500) == 875
+    assert ease(9999) == 1000
+}
+
+test "ease_back overshoots then settles" {
+    assert ease_back(0) == 0
+    assert ease_back(1000) == 1000
+    assert ease_back(700) > 1000
+}
+
+test "switcher wraps and skips minimized" {
+    assert switcher_step(0, 4, 1, 0) == 1
+    assert switcher_step(3, 4, 1, 0) == 0
+    assert switcher_step(0, 4, -1, 0) == 3
+    assert switcher_step(0, 4, 1, 0b0110) == 3
+    assert switcher_step(1, 1, 1, 0) == 0
+}
+
+test "mru touch moves to front without duplicates" {
+    let o = mru_touch(0x210, 2, 3)
+    assert mru_get(o, 0) == 2
+    assert mru_get(o, 1) == 0
+    assert mru_get(o, 2) == 1
+}
+
+test "search ranks prefix and initials" {
+    let smo = search_score(std.bytes.of_str("smo"), std.bytes.of_str("Smooth"))
+    assert smo > 50
+    assert search_score(std.bytes.of_str("term"), std.bytes.of_str("Terminal")) > search_score(std.bytes.of_str("term"), std.bytes.of_str("System Settings"))
+    assert search_score(std.bytes.of_str("zzz"), std.bytes.of_str("Terminal")) == 0
+    assert search_score(std.bytes.of_str(""), std.bytes.of_str("Terminal")) == 1
+}
+
+test "snap zones" {
+    assert snap_zone(2, 400, 1600, 900, 8) == 1
+    assert snap_zone(1598, 400, 1600, 900, 8) == 2
+    assert snap_zone(800, 2, 1600, 900, 8) == 3
+    assert snap_zone(2, 2, 1600, 900, 8) == 4
+    assert snap_zone(800, 450, 1600, 900, 8) == 0
+}
+
+test "tile halves do not overlap" {
+    let a = tile(0, 2, 1600, 900, 12)
+    let b = tile(1, 2, 1600, 900, 12)
+    let ax = (a & 65535).to_u32()
+    let aw = ((a >> 32) & 65535).to_u32()
+    let bx = (b & 65535).to_u32()
+    assert ax + aw < bx
+    assert pill_width(6, 1600) == 652
+    assert pill_width(8, 1600) == 756
+    assert pill_width(8, 390) == 358
+}
